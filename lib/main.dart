@@ -223,6 +223,15 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                     Text(_user!.email ?? '',
                         style: const TextStyle(color: Colors.white70)),
                     const SizedBox(height: 24),
+                    ElevatedButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const BusinessListScreen()),
+                      ),
+                      child: const Text('Ver negocios'),
+                    ),
+                    const SizedBox(height: 12),
                     OutlinedButton(
                       onPressed: _signOut,
                       child: const Text('Cerrar sesión'),
@@ -230,6 +239,127 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                   ],
                 ),
         ),
+      ),
+    );
+  }
+}
+
+// ---------- LISTA Y MENÚ PARA CLIENTES ----------
+
+class BusinessListScreen extends StatelessWidget {
+  const BusinessListScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: colorFondo,
+      appBar: AppBar(
+        backgroundColor: colorFondo,
+        foregroundColor: Colors.white,
+        title: const Text('Negocios cerca de ti'),
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance
+            .collection('businesses')
+            .where('status', isEqualTo: 'active')
+            .snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text('Error: ${snapshot.error}',
+                      textAlign: TextAlign.center, style: estiloError),
+                ));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final docs = snapshot.data!.docs;
+          if (docs.isEmpty) {
+            return const Center(
+              child: Text('Todavía no hay negocios activos.',
+                  style: TextStyle(color: Colors.white70)),
+            );
+          }
+          return ListView(
+            children: [
+              for (final doc in docs)
+                ListTile(
+                  textColor: Colors.white,
+                  iconColor: colorNaranja,
+                  leading: const Icon(Icons.storefront),
+                  title: Text(doc.data()['businessName'] ?? ''),
+                  subtitle: Text(doc.data()['category'] ?? '',
+                      style: const TextStyle(color: Colors.white70)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => BusinessMenuScreen(
+                        businessId: doc.id,
+                        businessName: doc.data()['businessName'] ?? '',
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class BusinessMenuScreen extends StatelessWidget {
+  final String businessId;
+  final String businessName;
+
+  const BusinessMenuScreen(
+      {super.key, required this.businessId, required this.businessName});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: colorFondo,
+      appBar: AppBar(
+        backgroundColor: colorFondo,
+        foregroundColor: Colors.white,
+        title: Text(businessName),
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance
+            .collection('products')
+            .where('businessId', isEqualTo: businessId)
+            .where('available', isEqualTo: true)
+            .snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+                child: Text('Error: ${snapshot.error}', style: estiloError));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final docs = snapshot.data!.docs;
+          if (docs.isEmpty) {
+            return const Center(
+              child: Text('Este negocio aún no tiene productos.',
+                  style: TextStyle(color: Colors.white70)),
+            );
+          }
+          return ListView(
+            children: [
+              for (final doc in docs)
+                ListTile(
+                  textColor: Colors.white,
+                  title: Text(doc.data()['name'] ?? ''),
+                  subtitle: Text('\$${doc.data()['price']} MXN',
+                      style: const TextStyle(color: colorNaranja)),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -338,6 +468,20 @@ class _BusinessLoginScreenState extends State<BusinessLoginScreen> {
           Text('Plan: ${data['plan']} (\$${data['planPrice']} al mes)',
               style: const TextStyle(color: Colors.white70)),
           const SizedBox(height: 24),
+          if (!pendiente)
+            ElevatedButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ProductsScreen(
+                    businessId: _user!.uid,
+                    businessName: data['businessName'] ?? '',
+                  ),
+                ),
+              ),
+              child: const Text('Administrar menú'),
+            ),
+          const SizedBox(height: 12),
           OutlinedButton(
             onPressed: _signOut,
             child: const Text('Cerrar sesión'),
@@ -359,7 +503,7 @@ class _BusinessLoginScreenState extends State<BusinessLoginScreen> {
       ),
       body: Padding(
         padding: const EdgeInsets.all(24),
-        child: Center(child: _content()),
+        child: Center(child: SingleChildScrollView(child: _content())),
       ),
     );
   }
@@ -440,90 +584,220 @@ class _BusinessFormState extends State<BusinessForm> {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      child: Form(
-        key: _formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('Datos de tu negocio',
-                textAlign: TextAlign.center, style: estiloTitulo),
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Datos de tu negocio',
+              textAlign: TextAlign.center, style: estiloTitulo),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _nombre,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec('Nombre del negocio'),
+            validator: (v) =>
+                (v == null || v.trim().isEmpty) ? 'Escribe el nombre' : null,
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: _categoria,
+            dropdownColor: colorFondo,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec('Categoría'),
+            items: categorias
+                .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                .toList(),
+            onChanged: (v) => setState(() => _categoria = v!),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _direccion,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec('Dirección'),
+            validator: (v) =>
+                (v == null || v.trim().isEmpty) ? 'Escribe la dirección' : null,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _telefono,
+            keyboardType: TextInputType.phone,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec('Teléfono'),
+            validator: (v) =>
+                (v == null || v.trim().isEmpty) ? 'Escribe el teléfono' : null,
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _ingresos,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(color: Colors.white),
+            decoration: _dec('Ingreso mensual estimado (MXN)'),
+            validator: (v) => (int.tryParse(v?.trim() ?? '') == null)
+                ? 'Escribe solo números'
+                : null,
+          ),
+          const SizedBox(height: 24),
+          const Text('Elige tu plan',
+              style: TextStyle(color: Colors.white, fontSize: 18)),
+          RadioListTile<String>(
+            value: 'basico',
+            groupValue: _plan,
+            activeColor: colorNaranja,
+            title: const Text('Básico: \$150 al mes',
+                style: TextStyle(color: Colors.white)),
+            onChanged: (v) => setState(() => _plan = v!),
+          ),
+          RadioListTile<String>(
+            value: 'premium',
+            groupValue: _plan,
+            activeColor: colorNaranja,
+            title: const Text('Premium: \$350 al mes',
+                style: TextStyle(color: Colors.white)),
+            onChanged: (v) => setState(() => _plan = v!),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton(
+            onPressed: _guardando ? null : _guardar,
+            child: Text(_guardando ? 'Guardando...' : 'Enviar registro'),
+          ),
+          if (_error != null) ...[
             const SizedBox(height: 16),
-            TextFormField(
-              controller: _nombre,
-              style: const TextStyle(color: Colors.white),
-              decoration: _dec('Nombre del negocio'),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Escribe el nombre' : null,
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: _categoria,
-              dropdownColor: colorFondo,
-              style: const TextStyle(color: Colors.white),
-              decoration: _dec('Categoría'),
-              items: categorias
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                  .toList(),
-              onChanged: (v) => setState(() => _categoria = v!),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _direccion,
-              style: const TextStyle(color: Colors.white),
-              decoration: _dec('Dirección'),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Escribe la dirección' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _telefono,
-              keyboardType: TextInputType.phone,
-              style: const TextStyle(color: Colors.white),
-              decoration: _dec('Teléfono'),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Escribe el teléfono' : null,
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _ingresos,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(color: Colors.white),
-              decoration: _dec('Ingreso mensual estimado (MXN)'),
-              validator: (v) => (int.tryParse(v?.trim() ?? '') == null)
-                  ? 'Escribe solo números'
-                  : null,
-            ),
-            const SizedBox(height: 24),
-            const Text('Elige tu plan',
-                style: TextStyle(color: Colors.white, fontSize: 18)),
-            RadioListTile<String>(
-              value: 'basico',
-              groupValue: _plan,
-              activeColor: colorNaranja,
-              title: const Text('Básico: \$150 al mes',
-                  style: TextStyle(color: Colors.white)),
-              onChanged: (v) => setState(() => _plan = v!),
-            ),
-            RadioListTile<String>(
-              value: 'premium',
-              groupValue: _plan,
-              activeColor: colorNaranja,
-              title: const Text('Premium: \$350 al mes',
-                  style: TextStyle(color: Colors.white)),
-              onChanged: (v) => setState(() => _plan = v!),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _guardando ? null : _guardar,
-              child: Text(_guardando ? 'Guardando...' : 'Enviar registro'),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 16),
-              Text(_error!, textAlign: TextAlign.center, style: estiloError),
-            ],
+            Text(_error!, textAlign: TextAlign.center, style: estiloError),
           ],
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- ADMINISTRAR MENÚ (DUEÑO) ----------
+
+class ProductsScreen extends StatefulWidget {
+  final String businessId;
+  final String businessName;
+
+  const ProductsScreen(
+      {super.key, required this.businessId, required this.businessName});
+
+  @override
+  State<ProductsScreen> createState() => _ProductsScreenState();
+}
+
+class _ProductsScreenState extends State<ProductsScreen> {
+  final _nombre = TextEditingController();
+  final _precio = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _nombre.dispose();
+    _precio.dispose();
+    super.dispose();
+  }
+
+  Future<void> _agregar() async {
+    final precio = int.tryParse(_precio.text.trim());
+    if (_nombre.text.trim().isEmpty || precio == null) {
+      setState(() => _error = 'Escribe nombre y precio en números');
+      return;
+    }
+    try {
+      await FirebaseFirestore.instance.collection('products').add({
+        'businessId': widget.businessId,
+        'name': _nombre.text.trim(),
+        'price': precio,
+        'available': true,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      _nombre.clear();
+      _precio.clear();
+      setState(() => _error = null);
+    } catch (e) {
+      setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _cambiarDisponible(String id, bool valor) async {
+    await FirebaseFirestore.instance
+        .collection('products')
+        .doc(id)
+        .update({'available': valor});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: colorFondo,
+      appBar: AppBar(
+        backgroundColor: colorFondo,
+        foregroundColor: Colors.white,
+        title: Text('Menú: ${widget.businessName}'),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _nombre,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Nombre del producto',
+                    labelStyle: TextStyle(color: Colors.white70),
+                  ),
+                ),
+                TextField(
+                  controller: _precio,
+                  keyboardType: TextInputType.number,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Precio (MXN)',
+                    labelStyle: TextStyle(color: Colors.white70),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  onPressed: _agregar,
+                  child: const Text('Agregar producto'),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_error!, style: estiloError),
+                ],
+              ],
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('products')
+                  .where('businessId', isEqualTo: widget.businessId)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final docs = snapshot.data!.docs;
+                return ListView(
+                  children: [
+                    for (final doc in docs)
+                      SwitchListTile(
+                        activeColor: colorNaranja,
+                        title: Text(doc.data()['name'] ?? '',
+                            style: const TextStyle(color: Colors.white)),
+                        subtitle: Text('\$${doc.data()['price']} MXN',
+                            style: const TextStyle(color: Colors.white70)),
+                        value: doc.data()['available'] == true,
+                        onChanged: (v) => _cambiarDisponible(doc.id, v),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
