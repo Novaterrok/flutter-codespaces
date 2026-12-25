@@ -233,6 +233,15 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const MyOrdersScreen()),
+                      ),
+                      child: const Text('Mis pedidos'),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
                       onPressed: _signOut,
                       child: const Text('Cerrar sesión'),
                     ),
@@ -244,7 +253,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   }
 }
 
-// ---------- LISTA Y MENÚ PARA CLIENTES ----------
+// ---------- LISTA, MENÚ Y CARRITO PARA CLIENTES ----------
 
 class BusinessListScreen extends StatelessWidget {
   const BusinessListScreen({super.key});
@@ -311,12 +320,93 @@ class BusinessListScreen extends StatelessWidget {
   }
 }
 
-class BusinessMenuScreen extends StatelessWidget {
+class BusinessMenuScreen extends StatefulWidget {
   final String businessId;
   final String businessName;
 
   const BusinessMenuScreen(
       {super.key, required this.businessId, required this.businessName});
+
+  @override
+  State<BusinessMenuScreen> createState() => _BusinessMenuScreenState();
+}
+
+class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
+  final Map<String, Map<String, dynamic>> _carrito = {};
+  String? _error;
+  bool _enviando = false;
+
+  int get _subtotal => _carrito.values.fold<int>(
+      0,
+      (suma, item) =>
+          suma + (item['precio'] as int) * (item['cantidad'] as int));
+
+  void _agregar(String id, String nombre, int precio) {
+    setState(() {
+      final item = _carrito[id];
+      if (item == null) {
+        _carrito[id] = {'nombre': nombre, 'precio': precio, 'cantidad': 1};
+      } else {
+        item['cantidad'] = (item['cantidad'] as int) + 1;
+      }
+    });
+  }
+
+  void _quitar(String id) {
+    setState(() {
+      final item = _carrito[id];
+      if (item == null) return;
+      final cantidad = (item['cantidad'] as int) - 1;
+      if (cantidad <= 0) {
+        _carrito.remove(id);
+      } else {
+        item['cantidad'] = cantidad;
+      }
+    });
+  }
+
+  Future<void> _confirmarPedido() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      setState(() => _error = 'Inicia sesión como cliente primero');
+      return;
+    }
+    setState(() {
+      _enviando = true;
+      _error = null;
+    });
+    try {
+      await FirebaseFirestore.instance.collection('orders').add({
+        'customerId': user.uid,
+        'customerName': user.displayName ?? '',
+        'businessId': widget.businessId,
+        'businessName': widget.businessName,
+        'items': [
+          for (final e in _carrito.entries)
+            {
+              'productId': e.key,
+              'name': e.value['nombre'],
+              'price': e.value['precio'],
+              'quantity': e.value['cantidad'],
+            }
+        ],
+        'subtotal': _subtotal,
+        'deliveryFee': null,
+        'total': null,
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      setState(() => _carrito.clear());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Pedido enviado. Espera confirmación del negocio.')));
+      }
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _enviando = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -325,43 +415,180 @@ class BusinessMenuScreen extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: colorFondo,
         foregroundColor: Colors.white,
-        title: Text(businessName),
+        title: Text(widget.businessName),
       ),
-      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance
-            .collection('products')
-            .where('businessId', isEqualTo: businessId)
-            .where('available', isEqualTo: true)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Center(
-                child: Text('Error: ${snapshot.error}', style: estiloError));
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final docs = snapshot.data!.docs;
-          if (docs.isEmpty) {
-            return const Center(
-              child: Text('Este negocio aún no tiene productos.',
-                  style: TextStyle(color: Colors.white70)),
-            );
-          }
-          return ListView(
-            children: [
-              for (final doc in docs)
-                ListTile(
-                  textColor: Colors.white,
-                  title: Text(doc.data()['name'] ?? ''),
-                  subtitle: Text('\$${doc.data()['price']} MXN',
-                      style: const TextStyle(color: colorNaranja)),
-                ),
-            ],
-          );
-        },
+      body: Column(
+        children: [
+          Expanded(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('products')
+                  .where('businessId', isEqualTo: widget.businessId)
+                  .where('available', isEqualTo: true)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                      child:
+                          Text('Error: ${snapshot.error}', style: estiloError));
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final docs = snapshot.data!.docs;
+                if (docs.isEmpty) {
+                  return const Center(
+                    child: Text('Este negocio aún no tiene productos.',
+                        style: TextStyle(color: Colors.white70)),
+                  );
+                }
+                return ListView(
+                  children: [
+                    for (final doc in docs)
+                      ListTile(
+                        textColor: Colors.white,
+                        title: Text(doc.data()['name'] ?? ''),
+                        subtitle: Text('\$${doc.data()['price']} MXN',
+                            style: const TextStyle(color: colorNaranja)),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.add_circle,
+                              color: colorNaranja),
+                          onPressed: () => _agregar(
+                            doc.id,
+                            doc.data()['name'] ?? '',
+                            (doc.data()['price'] as num).toInt(),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            color: const Color(0xFF13204A),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_carrito.isEmpty)
+                    const Text('Tu carrito está vacío',
+                        style: TextStyle(color: Colors.white70))
+                  else ...[
+                    for (final e in _carrito.entries)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${e.value['cantidad']} x ${e.value['nombre']}',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.remove_circle_outline,
+                                color: Colors.white70),
+                            onPressed: () => _quitar(e.key),
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 8),
+                    Text('Subtotal: \$$_subtotal MXN',
+                        style: estiloTitulo.copyWith(fontSize: 18)),
+                    const SizedBox(height: 8),
+                    ElevatedButton(
+                      onPressed: _enviando ? null : _confirmarPedido,
+                      child: Text(_enviando
+                          ? 'Enviando...'
+                          : 'Confirmar pedido (sin envío aún)'),
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(_error!, style: estiloError),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
+  }
+}
+
+class MyOrdersScreen extends StatelessWidget {
+  const MyOrdersScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    return Scaffold(
+      backgroundColor: colorFondo,
+      appBar: AppBar(
+        backgroundColor: colorFondo,
+        foregroundColor: Colors.white,
+        title: const Text('Mis pedidos'),
+      ),
+      body: user == null
+          ? const Center(
+              child: Text('Inicia sesión primero',
+                  style: TextStyle(color: Colors.white70)))
+          : StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance
+                  .collection('orders')
+                  .where('customerId', isEqualTo: user.uid)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                      child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text('Error: ${snapshot.error}',
+                        textAlign: TextAlign.center, style: estiloError),
+                  ));
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final docs = snapshot.data!.docs;
+                if (docs.isEmpty) {
+                  return const Center(
+                    child: Text('Aún no tienes pedidos.',
+                        style: TextStyle(color: Colors.white70)),
+                  );
+                }
+                return ListView(
+                  children: [
+                    for (final doc in docs)
+                      ListTile(
+                        textColor: Colors.white,
+                        title: Text(doc.data()['businessName'] ?? ''),
+                        subtitle: Text(
+                          _textoEstado(doc.data()),
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+    );
+  }
+}
+
+String _textoEstado(Map<String, dynamic> pedido) {
+  switch (pedido['status']) {
+    case 'pending':
+      return 'Esperando confirmación del negocio';
+    case 'accepted':
+      return 'Aceptado. Envío: \$${pedido['deliveryFee']}, total: \$${pedido['total']} MXN';
+    case 'rejected':
+      return 'Rechazado por el negocio';
+    default:
+      return pedido['status'] ?? '';
   }
 }
 
@@ -468,7 +695,7 @@ class _BusinessLoginScreenState extends State<BusinessLoginScreen> {
           Text('Plan: ${data['plan']} (\$${data['planPrice']} al mes)',
               style: const TextStyle(color: Colors.white70)),
           const SizedBox(height: 24),
-          if (!pendiente)
+          if (!pendiente) ...[
             ElevatedButton(
               onPressed: () => Navigator.push(
                 context,
@@ -481,6 +708,19 @@ class _BusinessLoginScreenState extends State<BusinessLoginScreen> {
               ),
               child: const Text('Administrar menú'),
             ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BusinessOrdersScreen(
+                    businessId: _user!.uid,
+                  ),
+                ),
+              ),
+              child: const Text('Ver pedidos'),
+            ),
+          ],
           const SizedBox(height: 12),
           OutlinedButton(
             onPressed: _signOut,
@@ -798,6 +1038,143 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ---------- BANDEJA DE PEDIDOS (NEGOCIO) ----------
+
+class BusinessOrdersScreen extends StatelessWidget {
+  final String businessId;
+
+  const BusinessOrdersScreen({super.key, required this.businessId});
+
+  Future<void> _aceptar(BuildContext context, String orderId) async {
+    final controller = TextEditingController();
+    final envio = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: colorFondo,
+        title: const Text('Costo de envío (MXN)',
+            style: TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: Colors.white),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, int.tryParse(controller.text.trim())),
+            child: const Text('Aceptar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (envio == null) return;
+
+    final ref = FirebaseFirestore.instance.collection('orders').doc(orderId);
+    final snap = await ref.get();
+    final subtotal = (snap.data()?['subtotal'] as num?)?.toInt() ?? 0;
+    await ref.update({
+      'status': 'accepted',
+      'deliveryFee': envio,
+      'total': subtotal + envio,
+    });
+  }
+
+  Future<void> _rechazar(String orderId) async {
+    await FirebaseFirestore.instance
+        .collection('orders')
+        .doc(orderId)
+        .update({'status': 'rejected'});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: colorFondo,
+      appBar: AppBar(
+        backgroundColor: colorFondo,
+        foregroundColor: Colors.white,
+        title: const Text('Pedidos'),
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance
+            .collection('orders')
+            .where('businessId', isEqualTo: businessId)
+            .where('status', isEqualTo: 'pending')
+            .snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+                child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('Error: ${snapshot.error}',
+                  textAlign: TextAlign.center, style: estiloError),
+            ));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final docs = snapshot.data!.docs;
+          if (docs.isEmpty) {
+            return const Center(
+              child: Text('No hay pedidos pendientes.',
+                  style: TextStyle(color: Colors.white70)),
+            );
+          }
+          return ListView(
+            children: [
+              for (final doc in docs)
+                Card(
+                  color: const Color(0xFF13204A),
+                  margin: const EdgeInsets.all(8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(doc.data()['customerName'] ?? 'Cliente',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold)),
+                        for (final item in (doc.data()['items'] as List? ?? []))
+                          Text(
+                              '${item['quantity']} x ${item['name']} (\$${item['price']})',
+                              style: const TextStyle(color: Colors.white70)),
+                        const SizedBox(height: 4),
+                        Text('Subtotal: \$${doc.data()['subtotal']} MXN',
+                            style: const TextStyle(color: colorNaranja)),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () => _rechazar(doc.id),
+                              child: const Text('Rechazar',
+                                  style: TextStyle(color: Colors.redAccent)),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton(
+                              onPressed: () => _aceptar(context, doc.id),
+                              child: const Text('Aceptar'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
