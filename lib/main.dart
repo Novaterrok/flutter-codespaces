@@ -393,13 +393,15 @@ class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
         'subtotal': _subtotal,
         'deliveryFee': null,
         'total': null,
+        'paymentMethod': 'efectivo',
+        'paymentStatus': 'pending',
         'status': 'pending',
         'createdAt': FieldValue.serverTimestamp(),
       });
       setState(() => _carrito.clear());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Pedido enviado. Espera confirmación del negocio.')));
+            content: Text('Pedido enviado. Paga en efectivo al recibir.')));
       }
     } catch (e) {
       setState(() => _error = e.toString());
@@ -497,6 +499,9 @@ class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
                     const SizedBox(height: 8),
                     Text('Subtotal: \$$_subtotal MXN',
                         style: estiloTitulo.copyWith(fontSize: 18)),
+                    const SizedBox(height: 4),
+                    const Text('Pago: efectivo al recibir',
+                        style: TextStyle(color: Colors.white70)),
                     const SizedBox(height: 8),
                     ElevatedButton(
                       onPressed: _enviando ? null : _confirmarPedido,
@@ -580,11 +585,14 @@ class MyOrdersScreen extends StatelessWidget {
 }
 
 String _textoEstado(Map<String, dynamic> pedido) {
+  final pago = pedido['paymentStatus'] == 'paid'
+      ? 'Pagado en efectivo'
+      : 'Pago en efectivo al recibir';
   switch (pedido['status']) {
     case 'pending':
       return 'Esperando confirmación del negocio';
     case 'accepted':
-      return 'Aceptado. Envío: \$${pedido['deliveryFee']}, total: \$${pedido['total']} MXN';
+      return 'Aceptado. Envío: \$${pedido['deliveryFee']}, total: \$${pedido['total']} MXN. $pago';
     case 'rejected':
       return 'Rechazado por el negocio';
     default:
@@ -1096,6 +1104,13 @@ class BusinessOrdersScreen extends StatelessWidget {
         .update({'status': 'rejected'});
   }
 
+  Future<void> _marcarCobrado(String orderId) async {
+    await FirebaseFirestore.instance
+        .collection('orders')
+        .doc(orderId)
+        .update({'paymentStatus': 'paid'});
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1106,10 +1121,10 @@ class BusinessOrdersScreen extends StatelessWidget {
         title: const Text('Pedidos'),
       ),
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        // Filtramos por estado en Dart para no necesitar índices compuestos.
         stream: FirebaseFirestore.instance
             .collection('orders')
             .where('businessId', isEqualTo: businessId)
-            .where('status', isEqualTo: 'pending')
             .snapshots(),
         builder: (context, snapshot) {
           if (snapshot.hasError) {
@@ -1123,16 +1138,23 @@ class BusinessOrdersScreen extends StatelessWidget {
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final docs = snapshot.data!.docs;
-          if (docs.isEmpty) {
+          final pendientes = snapshot.data!.docs
+              .where((d) => d.data()['status'] == 'pending')
+              .toList();
+          final aceptados = snapshot.data!.docs
+              .where((d) => d.data()['status'] == 'accepted' &&
+                  d.data()['paymentStatus'] != 'paid')
+              .toList();
+
+          if (pendientes.isEmpty && aceptados.isEmpty) {
             return const Center(
-              child: Text('No hay pedidos pendientes.',
+              child: Text('No hay pedidos por atender.',
                   style: TextStyle(color: Colors.white70)),
             );
           }
           return ListView(
             children: [
-              for (final doc in docs)
+              for (final doc in pendientes)
                 Card(
                   color: const Color(0xFF13204A),
                   margin: const EdgeInsets.all(8),
@@ -1167,6 +1189,34 @@ class BusinessOrdersScreen extends StatelessWidget {
                               child: const Text('Aceptar'),
                             ),
                           ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final doc in aceptados)
+                Card(
+                  color: const Color(0xFF13204A),
+                  margin: const EdgeInsets.all(8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(doc.data()['customerName'] ?? 'Cliente',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold)),
+                        Text(
+                            'Total a cobrar en efectivo: \$${doc.data()['total']} MXN',
+                            style: const TextStyle(color: colorNaranja)),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: ElevatedButton(
+                            onPressed: () => _marcarCobrado(doc.id),
+                            child: const Text('Cobrado en efectivo'),
+                          ),
                         ),
                       ],
                     ),
