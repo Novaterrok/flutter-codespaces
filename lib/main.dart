@@ -12,6 +12,8 @@ const firebaseOptions = FirebaseOptions(
   appId: "1:567953995014:web:b5ed519a541fb5ffadda87",
 );
 
+const correoAdmin = 'alterrox700@gmail.com';
+
 const colorFondo = Color(0xFF0B1437);
 const colorNaranja = Color(0xFFFF8A00);
 const colorVioleta = Color(0xFF7C4DFF);
@@ -137,6 +139,8 @@ Future<User?> signInWithGoogle() async {
       await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());
   return cred.user;
 }
+
+bool _esAdmin(User? user) => user?.email == correoAdmin;
 
 // ---------- CLIENTE ----------
 
@@ -333,8 +337,15 @@ class BusinessMenuScreen extends StatefulWidget {
 
 class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
   final Map<String, Map<String, dynamic>> _carrito = {};
+  final _direccion = TextEditingController();
   String? _error;
   bool _enviando = false;
+
+  @override
+  void dispose() {
+    _direccion.dispose();
+    super.dispose();
+  }
 
   int get _subtotal => _carrito.values.fold<int>(
       0,
@@ -371,6 +382,12 @@ class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
       setState(() => _error = 'Inicia sesión como cliente primero');
       return;
     }
+    final direccion = _direccion.text.trim();
+    if (direccion.isEmpty) {
+      setState(() => _error =
+          'Escribe la dirección de entrega (ej. "casa de mi tía Juanita, portón verde")');
+      return;
+    }
     setState(() {
       _enviando = true;
       _error = null;
@@ -381,6 +398,7 @@ class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
         'customerName': user.displayName ?? '',
         'businessId': widget.businessId,
         'businessName': widget.businessName,
+        'deliveryAddress': direccion,
         'items': [
           for (final e in _carrito.entries)
             {
@@ -398,7 +416,10 @@ class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
         'status': 'pending',
         'createdAt': FieldValue.serverTimestamp(),
       });
-      setState(() => _carrito.clear());
+      setState(() {
+        _carrito.clear();
+        _direccion.clear();
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('Pedido enviado. Paga en efectivo al recibir.')));
@@ -499,7 +520,18 @@ class _BusinessMenuScreenState extends State<BusinessMenuScreen> {
                     const SizedBox(height: 8),
                     Text('Subtotal: \$$_subtotal MXN',
                         style: estiloTitulo.copyWith(fontSize: 18)),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _direccion,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        labelText: 'Dirección de entrega',
+                        hintText: 'Ej. casa de mi tía Juanita, portón verde',
+                        labelStyle: TextStyle(color: Colors.white70),
+                        hintStyle: TextStyle(color: Colors.white38),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     const Text('Pago: efectivo al recibir',
                         style: TextStyle(color: Colors.white70)),
                     const SizedBox(height: 8),
@@ -1167,6 +1199,11 @@ class BusinessOrdersScreen extends StatelessWidget {
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.bold)),
+                        Text(
+                            'Entregar en: ${doc.data()['deliveryAddress'] ?? 'Sin dirección'}',
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 15)),
+                        const SizedBox(height: 4),
                         for (final item in (doc.data()['items'] as List? ?? []))
                           Text(
                               '${item['quantity']} x ${item['name']} (\$${item['price']})',
@@ -1207,6 +1244,9 @@ class BusinessOrdersScreen extends StatelessWidget {
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.bold)),
+                        Text(
+                            'Entregar en: ${doc.data()['deliveryAddress'] ?? 'Sin dirección'}',
+                            style: const TextStyle(color: Colors.white70)),
                         Text(
                             'Total a cobrar en efectivo: \$${doc.data()['total']} MXN',
                             style: const TextStyle(color: colorNaranja)),
